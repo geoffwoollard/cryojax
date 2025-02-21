@@ -202,5 +202,11 @@ def _interpolate_voxel_grid_to_rotated_coordinates(
     # Convert arguments to map_coordinates convention and compute
     x, y, z = jnp.transpose(logical_coordinate_grid, axes=[3, 0, 1, 2])
     return map_coordinates(
-        real_voxel_grid, (z, y, x), order=interpolation_order, mode="fill", cval=0.0
+        # real_voxel_grid, (z, y, x), order=interpolation_order, mode="fill", cval=0.0
+        # real_voxel_grid, (x, y, z), order=interpolation_order, mode="fill", cval=0.0
+        real_voxel_grid,
+        (y, x, z),
+        order=interpolation_order,
+        mode="fill",
+        cval=0.0,
     )
