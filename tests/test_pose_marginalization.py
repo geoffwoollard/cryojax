@@ -99,3 +99,8 @@ def test_benchmark(sample_pdb_path):
         assert jnp.issubdtype(
             log_marginal_liklihood.dtype, jnp.floating
         ), "Expected a float dtype"
+
+
+if __name__ == "__main__":
+    sample_pdb_path = "examples/data/5w0s.pdb"
+    test_benchmark(sample_pdb_path)
