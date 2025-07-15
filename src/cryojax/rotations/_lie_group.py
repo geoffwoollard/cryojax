@@ -3,7 +3,7 @@ Abstraction of rotations represented by matrix lie groups.
 """
 
 from abc import abstractmethod
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 from typing_extensions import Self, override
 
 import equinox as eqx
@@ -329,6 +329,30 @@ class SO3(AbstractMatrixLieGroup, strict=True):
                 ]
             )
         )
+
+    import numpyro
+
+    @classmethod
+    def sample_nonuniform_from_distribution(
+        cls, key: PRNGKeyArray, user_distribution: numpyro.distributions.Distribution
+    ) -> Self:
+        # Non-Uniformly sample over S^3.
+        wxyz = user_distribution.sample(key)
+        return cls(wxyz=wxyz)
+
+    @classmethod
+    def sample_nonuniform_from_distribution_parameters(
+        cls,
+        key: PRNGKeyArray,
+        user_distribution_generator: Any,
+        param1: float,
+        param2: float,
+        param3: float,
+    ) -> Self:
+        # Non-Uniformly sample over S^3.
+        wxyz = user_distribution_generator(param1, param2, param3).sample(key)
+
+        return cls(wxyz=wxyz)
 
 
 SO3.__init__.__doc__ = """**Arguments:**
