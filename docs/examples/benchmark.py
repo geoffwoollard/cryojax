@@ -12,7 +12,12 @@ from cryojax.ndimage import transforms as tf
 from cryojax.rotations import SO3
 
 
-def setup(path_to_pdb, path_to_starfile):
+def time_ms():
+    ms_per_s = 10**3
+    return time() * ms_per_s
+
+
+def setup(path_to_pdb, path_to_starfile, number_of_images):
     @eqx.filter_vmap(in_axes=(0, None))
     def make_particle_parameters(key: PRNGKeyArray, config: cxs.BasicImageConfig):
         """Generate random parameters."""
@@ -77,7 +82,6 @@ def setup(path_to_pdb, path_to_starfile):
         pad_options=pad_options,
     )
     # ... RNG keys
-    number_of_images = 10
     keys = jax.random.split(jax.random.key(0), number_of_images)
     # ... make parameters
     particle_parameters = make_particle_parameters(keys, config)
@@ -149,15 +153,15 @@ def compute_image(particle_parameters, volume, volume_integrator, rng_key):
 
 
 def benchmark_projection_microscope_noise_no_vmap(
-    n_iterations, path_to_pdb, path_to_starfile
+    n_iterations, path_to_pdb, path_to_starfile, number_of_images
 ):
     _, parameter_file, volume_gmm, volume_fourier_grid = setup(
-        path_to_pdb, path_to_starfile
+        path_to_pdb, path_to_starfile, number_of_images
     )
 
     time_list = []
     for _ in range(n_iterations + 1):
-        start_time = time()
+        start_time = time_ms()
         gmm_image = compute_image(
             parameter_file[0],
             volume_gmm,
@@ -165,15 +169,15 @@ def benchmark_projection_microscope_noise_no_vmap(
             jax.random.key(1234),
         )
         gmm_image.block_until_ready()
-        end_time = time()
+        end_time = time_ms()
         time_list.append(end_time - start_time)
     gmm_avg_time = jnp.mean(jnp.array(time_list[1:]))
     gmm_std_time = jnp.std(jnp.array(time_list[1:]))
-    print(f"GMM: {n_iterations}: {gmm_avg_time:.4f} +/- {gmm_std_time:.4f} s")
+    print(f"GMM: {n_iterations}: {gmm_avg_time:.4f} +/- {gmm_std_time:.4f} ms")
 
     time_list = []
     for _ in range(n_iterations + 1):
-        start_time = time()
+        start_time = time_ms()
         gmm_image = eqx.filter_jit(compute_image)(
             parameter_file[0],
             volume_gmm,
@@ -181,17 +185,17 @@ def benchmark_projection_microscope_noise_no_vmap(
             jax.random.key(1234),
         )
         gmm_image.block_until_ready()
-        end_time = time()
+        end_time = time_ms()
         time_list.append(end_time - start_time)
     jit_gmm_avg_time = jnp.mean(jnp.array(time_list[1:]))
     jit_gmm_std_time = jnp.std(jnp.array(time_list[1:]))
     print(
-        f"JIT, GMM: {n_iterations}: {jit_gmm_avg_time:.4f} +/- {jit_gmm_std_time:.4f} s"
+        f"JIT, GMM: {n_iterations}: {jit_gmm_avg_time:.4f} +/- {jit_gmm_std_time:.4f} ms"
     )
 
     time_list = []
     for _ in range(n_iterations + 1):
-        start_time = time()
+        start_time = time_ms()
         fs_image = compute_image(
             parameter_file[0],
             volume_fourier_grid,
@@ -199,15 +203,15 @@ def benchmark_projection_microscope_noise_no_vmap(
             jax.random.key(1234),
         )
         fs_image.block_until_ready()
-        end_time = time()
+        end_time = time_ms()
         time_list.append(end_time - start_time)
     fs_avg_time = jnp.mean(jnp.array(time_list[1:]))
     fs_std_time = jnp.std(jnp.array(time_list[1:]))
-    print(f"Fourier Slice: {n_iterations}: {fs_avg_time:.4f} +/- {fs_std_time:.4f} s")
+    print(f"Fourier Slice: {n_iterations}: {fs_avg_time:.4f} +/- {fs_std_time:.4f} ms")
 
     time_list = []
     for _ in range(n_iterations + 1):
-        start_time = time()
+        start_time = time_ms()
         fs_image = eqx.filter_jit(compute_image)(
             parameter_file[0],
             volume_fourier_grid,
@@ -215,11 +219,13 @@ def benchmark_projection_microscope_noise_no_vmap(
             jax.random.key(1234),
         )
         fs_image.block_until_ready()
-        end_time = time()
+        end_time = time_ms()
         time_list.append(end_time - start_time)
     fs_avg_time = jnp.mean(jnp.array(time_list[1:]))
     fs_std_time = jnp.std(jnp.array(time_list[1:]))
-    print(f"Fourier Slice: {n_iterations}  it: {fs_avg_time:.4f} +/- {fs_std_time:.4f} s")
+    print(
+        f"Fourier Slice: {n_iterations}  it: {fs_avg_time:.4f} +/- {fs_std_time:.4f} ms"
+    )
 
     return gmm_avg_time, gmm_std_time, fs_avg_time, fs_std_time, gmm_image, fs_image
 
@@ -236,9 +242,11 @@ def simulate_image(image_config, pose, transfer_theory, potential, volume_integr
     return image_model.simulate()
 
 
-def benchmark_only_projection_no_vmap(n_iterations, path_to_pdb, path_to_starfile):
+def benchmark_only_projection_no_vmap(
+    n_iterations, path_to_pdb, path_to_starfile, number_of_images
+):
     particle_parameters, _, volume_gmm, volume_fourier_grid = setup(
-        path_to_pdb, path_to_starfile
+        path_to_pdb, path_to_starfile, number_of_images
     )
     image_config, pose, transfer_theory = (
         particle_parameters["image_config"],
@@ -261,7 +269,10 @@ def benchmark_only_projection_no_vmap(n_iterations, path_to_pdb, path_to_starfil
         time_list.append(end_time - start_time)
     gmm_avg_time = jnp.mean(jnp.array(time_list[1:]))
     gmm_std_time = jnp.std(jnp.array(time_list[1:]))
-    print(f"GMM: {n_iterations}: {gmm_avg_time:.4f} +/- {gmm_std_time:.4f} s")
+    long_string = (
+        f"VMAP, GMM: {number_of_images}: {gmm_avg_time:.5f} +/- {gmm_std_time:.5f} s"  # noqa: E501
+    )
+    print(long_string)
 
     time_list = []
     for _ in range(n_iterations + 1):
@@ -278,9 +289,8 @@ def benchmark_only_projection_no_vmap(n_iterations, path_to_pdb, path_to_starfil
         time_list.append(end_time - start_time)
     jit_gmm_avg_time = jnp.mean(jnp.array(time_list[1:]))
     jit_gmm_std_time = jnp.std(jnp.array(time_list[1:]))
-    print(
-        f"JIT, GMM: {n_iterations}: {jit_gmm_avg_time:.4f} +/- {jit_gmm_std_time:.4f} s"
-    )
+    long_string = f"VMAP, JIT, GMM: {number_of_images}: {jit_gmm_avg_time:.5f} +/- {jit_gmm_std_time:.5f} s"  # noqa: E501
+    print(long_string)
 
     time_list = []
     for _ in range(n_iterations + 1):
@@ -297,7 +307,8 @@ def benchmark_only_projection_no_vmap(n_iterations, path_to_pdb, path_to_starfil
         time_list.append(end_time - start_time)
     fs_avg_time = jnp.mean(jnp.array(time_list[1:]))
     fs_std_time = jnp.std(jnp.array(time_list[1:]))
-    print(f"Fourier Slice: {n_iterations}: {fs_avg_time:.4f} +/- {fs_std_time:.4f} s")
+    long_string = f"VMAP, Fourier Slice: {number_of_images}: {fs_avg_time:.5f} +/- {fs_std_time:.5f} s"  # noqa: E501
+    print(long_string)
 
     time_list = []
     for _ in range(n_iterations + 1):
@@ -314,15 +325,57 @@ def benchmark_only_projection_no_vmap(n_iterations, path_to_pdb, path_to_starfil
         time_list.append(end_time - start_time)
     fs_avg_time = jnp.mean(jnp.array(time_list[1:]))
     fs_std_time = jnp.std(jnp.array(time_list[1:]))
-    print(f"Fourier Slice: {n_iterations}  it: {fs_avg_time:.4f} +/- {fs_std_time:.4f} s")
+    long_string = f"VMAP, JIT, Fourier Slice: {number_of_images}: {fs_avg_time:.5f} +/- {fs_std_time:.5f} s"  # noqa: E501
+    print(long_string)
 
     return gmm_avg_time, gmm_std_time, fs_avg_time, fs_std_time, gmm_image, fs_image
 
 
+def print_jax_devices():
+    """Print information about JAX devices."""
+    print("JAX Device Information:")
+    print("-" * 40)
+
+    # Print all available devices
+    devices = jax.devices()
+    print(f"Available devices: {len(devices)}")
+    for i, device in enumerate(devices):
+        print(f"  Device {i}: {device}")
+
+    # Print default device
+    print(f"\nDefault device: {jax.devices()[0]}")
+
+    # Print device count by type
+    print(f"CPU devices: {jax.device_count('cpu')}")
+    try:
+        print(f"GPU devices: {jax.device_count('gpu')}")
+    except RuntimeError:
+        print("GPU devices: 0 (no GPU support)")
+
+    # Print local devices (useful for multi-host setups)
+    local_devices = jax.local_devices()
+    print(f"\nLocal devices: {len(local_devices)}")
+    for i, device in enumerate(local_devices):
+        print(f"  Local device {i}: {device}")
+
+    # Check if running on GPU/TPU
+    try:
+        backend = jax.default_backend()
+        print(f"\nDefault backend: {backend}")
+    except Exception as e:
+        print(f"\nBackend information not available: {e}")
+    print("-" * 40)
+
+
 if __name__ == "__main__":
-    n_iterations = 30
+    n_iterations = 10
     path_to_pdb = "data/thyroglobulin_initial.pdb"
     path_to_starfile = "outputs/particles.star"
+    number_of_images = 100
+    print_jax_devices()
+
     gmm_avg_time, gmm_std_time, fs_avg_time, fs_std_time, gmm_image, fs_image = (
-        benchmark_only_projection_no_vmap(n_iterations, path_to_pdb, path_to_starfile)
+        benchmark_only_projection_no_vmap(
+            n_iterations, path_to_pdb, path_to_starfile, number_of_images
+        )
     )
