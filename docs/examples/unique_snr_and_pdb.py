@@ -1,3 +1,4 @@
+import os
 from typing import Optional
 from typing_extensions import override
 
@@ -194,8 +195,25 @@ def make_conformational_space(paths_to_pdb: list[str]):
 
 if __name__ == "__main__":
     wdir = "/Users/gw/repos/cryojax/docs/examples/"
-    path_to_pdb = "data/thyroglobulin_initial.pdb"
-    path_to_starfile = "outputs/particles.star"
+
+    conformational_space = tuple(
+        make_conformational_space(
+            [
+                os.path.join(wdir, p)
+                for p in [
+                    "./data/thyroglobulin_initial.pdb",
+                    "./data/thyroglobulin_target.pdb",
+                ]
+            ]
+        )
+    )
+    ensemble = DiscreteConformationSampler(
+        conformational_space=conformational_space,
+        weights=(0.5, 0.5),  # each conformation has equal probability
+    )
+
+    path_to_pdb = wdir + "data/thyroglobulin_initial.pdb"
+    path_to_starfile = wdir + "outputs/particles.star"
     num_images = 10
     particle_parameters, parameter_file, volume_gmm, volume_fourier_grid = setup(
         num_images, path_to_pdb, path_to_starfile
@@ -213,8 +231,8 @@ if __name__ == "__main__":
         image_config,
         pose,
         transfer_theory,
-        volume_fourier_grid,
-        cxs.FourierSliceExtraction(),
+        ensemble,
+        cxs.GaussianMixtureProjection(),
         snr,
         simulator_rng_key,
     )
