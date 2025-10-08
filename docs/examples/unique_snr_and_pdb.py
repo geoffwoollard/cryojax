@@ -1,4 +1,5 @@
 import os
+from glob import glob
 from typing import Optional
 from typing_extensions import override
 
@@ -9,7 +10,7 @@ import jax.numpy as jnp
 from cryojax.dataset import RelionParticleParameterFile
 from cryojax.io import read_atoms_from_pdb
 from cryojax.rotations import SO3
-from jaxtyping import Array, Float, PRNGKeyArray
+from jaxtyping import PRNGKeyArray
 
 
 def setup(num_images, path_to_pdb, path_to_starfile):
@@ -81,32 +82,42 @@ def setup(num_images, path_to_pdb, path_to_starfile):
     # ... make parameters
     particle_parameters = make_particle_parameters(keys, config)
 
-    parameter_file = RelionParticleParameterFile(
-        path_to_starfile=path_to_starfile,
-        mode="w",  # writing mode!
-        exists_ok=True,  # in case the file already exists
-        broadcasts_image_config=True,
-        pad_options=pad_options,
-    )
-    parameter_file.append(particle_parameters)
+    if path_to_starfile is not None:
+        parameter_file = RelionParticleParameterFile(
+            path_to_starfile=path_to_starfile,
+            mode="w",  # writing mode!
+            exists_ok=True,  # in case the file already exists
+            broadcasts_image_config=True,
+            pad_options=pad_options,
+        )
+        parameter_file.append(particle_parameters)
 
-    atom_positions, atom_types, b_factors = read_atoms_from_pdb(
-        path_to_pdb,
-        center=True,
-        loads_b_factors=True,
-        selection_string="name CA",  # C-Alphas for simplicity
-    )
-    scattering_parameters = cxs.PengScatteringFactorParameters(atom_types)
-    volume_gmm = cxs.PengAtomicVolume.from_tabulated_parameters(
-        atom_positions,
-        scattering_parameters,
-        extra_b_factors=b_factors,
-    )
+    else:
+        parameter_file = None
 
-    real_voxel_grid = volume_gmm.to_real_voxel_grid(shape=(150, 150, 150), voxel_size=1.0)
-    volume_fourier_grid = cxs.FourierVoxelGridVolume.from_real_voxel_grid(
-        real_voxel_grid, pad_scale=2
-    )
+    if path_to_pdb is not None:
+        atom_positions, atom_types, b_factors = read_atoms_from_pdb(
+            path_to_pdb,
+            center=True,
+            loads_b_factors=True,
+            selection_string="name CA",  # C-Alphas for simplicity
+        )
+        scattering_parameters = cxs.PengScatteringFactorParameters(atom_types)
+        volume_gmm = cxs.PengAtomicVolume.from_tabulated_parameters(
+            atom_positions,
+            scattering_parameters,
+            extra_b_factors=b_factors,
+        )
+
+        real_voxel_grid = volume_gmm.to_real_voxel_grid(
+            shape=(150, 150, 150), voxel_size=1.0
+        )
+        volume_fourier_grid = cxs.FourierVoxelGridVolume.from_real_voxel_grid(
+            real_voxel_grid, pad_scale=2
+        )
+    else:
+        volume_gmm = None
+        volume_fourier_grid = None
 
     return particle_parameters, parameter_file, volume_gmm, volume_fourier_grid
 
@@ -117,14 +128,23 @@ def setup(num_images, path_to_pdb, path_to_starfile):
         eqx.if_array(0),
         eqx.if_array(0),
         None,
+        0,
         None,
-        eqx.if_array(0),
-        None,
+        0,
+        0,
     )
 )
 def simulate_image_vmap(
-    image_config, pose, transfer_theory, potential, volume_integrator, snr, snr_rng_key
+    image_config,
+    pose,
+    transfer_theory,
+    potential,
+    conformation,
+    volume_integrator,
+    snr,
+    snr_rng_key,
 ):
+    potential = potential.compute_representation(conformation=conformation)
     image_model = cxs.make_image_model(
         volume_parametrization=potential,
         image_config=image_config,
@@ -132,7 +152,6 @@ def simulate_image_vmap(
         transfer_theory=transfer_theory,
         volume_integrator=volume_integrator,
     )
-    # snr = jax.random.uniform(snr_rng_key, minval=0.01, maxval=0.1)
     noise_model = cxs.UncorrelatedGaussianNoiseModel(
         image_model,
         variance=1.0,
@@ -141,36 +160,29 @@ def simulate_image_vmap(
     return noise_model.sample(snr_rng_key)
 
 
-class DiscreteConformationSampler(cxs.AbstractVolumeParametrization):
-    """Sample discrete conformational heterogeneity."""
+class DiscreteConformationEnsemble(cxs.AbstractVolumeParametrization):
+    """Discrete conformational heterogeneity."""
 
     conformational_space: tuple[cxs.AbstractVolumeRepresentation, ...]
-    weights: Float[Array, " _"]
 
     def __init__(
         self,
         conformational_space: tuple[cxs.AbstractVolumeRepresentation, ...],
-        weights: tuple[float, ...] | Float[Array, " _"],
     ):
-        assert len(conformational_space) == len(weights)
         self.conformational_space = conformational_space
-        self.weights = jnp.asarray(weights, dtype=float)
 
     @override
     def compute_representation(
-        self, rng_key: Optional[PRNGKeyArray] = None
+        self,
+        rng_key: Optional[PRNGKeyArray] = None,
+        conformation: Optional[int] = None,
     ) -> cxs.AbstractVolumeRepresentation:
-        assert rng_key is not None
-        n_conformations = len(self.conformational_space)
-        conformation = jax.random.choice(
-            rng_key, jnp.arange(n_conformations), p=self.weights
-        )
+        assert 0 <= conformation < len(self.conformational_space)
         funcs = [
             lambda i=i: self.conformational_space[i]
             for i in range(len(self.conformational_space))
         ]
         volume = jax.lax.switch(conformation, funcs)
-
         return volume
 
 
@@ -195,45 +207,55 @@ def make_conformational_space(paths_to_pdb: list[str]):
 
 if __name__ == "__main__":
     wdir = "/Users/gw/repos/cryojax/docs/examples/"
+    pdb_dir = "/Users/gw/Downloads/200structures-6uiw/"
+    paths_to_pdb = sorted(glob(os.path.join(pdb_dir, "*.pdb")))[:7]
+    print(f"Found {len(paths_to_pdb)} PDB files.")
 
-    conformational_space = tuple(
-        make_conformational_space(
-            [
-                os.path.join(wdir, p)
-                for p in [
-                    "./data/thyroglobulin_initial.pdb",
-                    "./data/thyroglobulin_target.pdb",
-                ]
-            ]
-        )
-    )
-    ensemble = DiscreteConformationSampler(
+    conformational_space = tuple(make_conformational_space(paths_to_pdb))
+    print(f"Made conformational space with {len(conformational_space)} states.")
+
+    ensemble = DiscreteConformationEnsemble(
         conformational_space=conformational_space,
-        weights=(0.5, 0.5),  # each conformation has equal probability
+    )
+    print("Ensemble:", ensemble)
+    print(
+        "First conformation atom positions:",
+        ensemble.compute_representation(conformation=0).atom_positions,
+    )
+    print(
+        "Second conformation atom positions:",
+        ensemble.compute_representation(conformation=1).atom_positions,
     )
 
-    path_to_pdb = wdir + "data/thyroglobulin_initial.pdb"
-    path_to_starfile = wdir + "outputs/particles.star"
-    num_images = 10
+    path_to_pdb = None  # wdir + "data/thyroglobulin_initial.pdb"
+    path_to_starfile = None  # wdir + "outputs/particles.star"
+    num_images = 7
     particle_parameters, parameter_file, volume_gmm, volume_fourier_grid = setup(
         num_images, path_to_pdb, path_to_starfile
     )
+    conformation = jax.random.randint(
+        jax.random.key(42), (num_images,), minval=0, maxval=len(conformational_space)
+    )
+    print("Conformations:", conformation)
 
     image_config, pose, transfer_theory = (
         particle_parameters["image_config"],
         particle_parameters["pose"],
         particle_parameters["transfer_theory"],
     )
-    rng_key = jax.random.key(1234)
-    simulator_rng_key, snr_rng_key = jax.random.split(rng_key, 2)
-    snr = jax.random.uniform(snr_rng_key, minval=0.01, maxval=0.1, shape=(num_images,))
+    rng_keys = jax.random.split(jax.random.key(1234), num_images)
+    snr = jax.random.uniform(
+        jax.random.key(5678), minval=0.01, maxval=0.1, shape=(num_images,)
+    )
+
     images = simulate_image_vmap(
         image_config,
         pose,
         transfer_theory,
         ensemble,
+        conformation,
         cxs.GaussianMixtureProjection(),
         snr,
-        simulator_rng_key,
+        rng_keys,
     )
     print("Simulated images shape:", images.shape)
