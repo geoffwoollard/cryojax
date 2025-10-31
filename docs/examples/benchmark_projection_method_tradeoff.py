@@ -287,7 +287,7 @@ def plot_crossover_analysis(df, datetimestamp, antialias, use_error_functions):
         dpi=300,
         bbox_inches="tight",
     )
-    plt.show()
+    plt.close(fig)
 
 
 def find_crossover_points(df):
