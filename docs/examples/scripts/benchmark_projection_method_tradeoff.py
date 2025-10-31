@@ -367,9 +367,9 @@ def find_crossover_points(df, x_axis_label):
 
 if __name__ == "__main__":
     # Test parameters
-    n_projections_list = [10, 30]
-    n_atoms_list = [30, 100, ]
-    box_sizes = [64,]
+    n_projections_list = [10, 30, 100, 300, 1000]
+    n_atoms_list = [100, 300, 1000, 3000, 10000, 30000]
+    box_sizes = [64, 128, 256]
 
     print("Running projection method crossover benchmark...")
     print("This will test Fourier slicing vs Coordinate projection across different conditions")
